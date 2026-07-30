@@ -19,6 +19,6 @@ dependencyResolutionManagement {
     }
 }
 
-include(":demo:composeApp")
-include(":demo:androidApp")
+//include(":demo:composeApp")
+//include(":demo:androidApp")
 include(":library")
