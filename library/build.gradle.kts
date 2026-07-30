@@ -19,6 +19,7 @@ kotlin {
                 withIos()
                 withJvm()
                 withWasmJs()
+                withJs()
             }
         }
     }
@@ -64,6 +65,10 @@ kotlin {
     }
 
     wasmJs {
+        browser()
+    }
+
+    js {
         browser()
     }
 
