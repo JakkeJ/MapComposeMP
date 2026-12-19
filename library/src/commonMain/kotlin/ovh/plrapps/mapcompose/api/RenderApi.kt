@@ -4,6 +4,7 @@ package ovh.plrapps.mapcompose.api
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import ovh.plrapps.mapcompose.ui.state.MapMask
 import kotlinx.coroutines.launch
 import ovh.plrapps.mapcompose.core.ColorFilterProvider
 import ovh.plrapps.mapcompose.ui.state.MapState
@@ -53,6 +54,17 @@ fun MapState.setColorFilterProvider(provider: ColorFilterProvider) {
  */
 fun MapState.setMapBackground(color: Color) {
     mapBackground = color
+}
+
+/**
+ * Covers everything outside an outline in one colour, over all paths and circles, so only what
+ * lies inside it shows. Markers stay on top.
+ *
+ * @param points the outline's corners in relative coordinates, each from 0 to 1; null to show everything
+ * @param color what to cover the outside with, usually the colour behind the map
+ */
+fun MapState.setMapMask(points: List<Pair<Double, Double>>?, color: Color) {
+    mapMask = points?.takeIf { it.size >= 3 }?.let { MapMask(it, color) }
 }
 
 /**

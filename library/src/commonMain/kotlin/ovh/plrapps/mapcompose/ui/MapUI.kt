@@ -65,7 +65,8 @@ fun MapUI(
             PathComposer(
                 modifier = Modifier,
                 zoomPRState = zoomPRState,
-                pathState = pathState
+                pathState = pathState,
+                mask = state.mapMask,
             )
 
             content()

@@ -32,6 +32,9 @@ import ovh.plrapps.mapcompose.ui.state.MapState
  * @param zIndex A path with larger zIndex will be drawn on top of paths with smaller zIndex.
  * When paths have the same zIndex, the more recently added path is drawn on top of the others.
  * @param pattern The dash pattern. By default, no dash effect is applied.
+ * @param relativeWidth When set, the width of the path relative to the full width of the map (the
+ * same unit as the points' x coordinates), so it grows and shrinks with the scale like the map
+ * does. Takes the place of [width], which stays the same on screen.
  */
 fun MapState.addPath(
     id: String,
@@ -45,9 +48,10 @@ fun MapState.addPath(
     simplify: Float? = null,
     clickable: Boolean = false,
     zIndex: Float = 0f,
-    pattern: List<PatternItem>? = null
+    pattern: List<PatternItem>? = null,
+    relativeWidth: Double? = null
 ) {
-    pathState.addPath(id, pathData, width, color, fillColor, offset, count, cap, simplify, clickable, zIndex, pattern)
+    pathState.addPath(id, pathData, width, color, fillColor, offset, count, cap, simplify, clickable, zIndex, pattern, relativeWidth)
 }
 
 /**
@@ -69,6 +73,8 @@ fun MapState.addPath(
  * @param zIndex A path with larger zIndex will be drawn on top of paths with smaller zIndex.
  * When paths have the same zIndex, the more recently added path is drawn on top of the others.
  * @param pattern The dash pattern. By default, no dash effect is applied.
+ * @param relativeWidth When set, the width of the path relative to the full width of the map, so it
+ * scales with the map. Takes the place of [width].
  * @param builder The builder block from with to add individual points or list of points.
  *
  * @return The [PathData] which can be used for adding other paths.
@@ -85,10 +91,11 @@ fun MapState.addPath(
     clickable: Boolean = false,
     zIndex: Float = 0f,
     pattern: List<PatternItem>? = null,
+    relativeWidth: Double? = null,
     builder: (PathDataBuilder).() -> Unit
 ): PathData? {
     val pathData = makePathDataBuilder().apply { builder() }.build() ?: return null
-    pathState.addPath(id, pathData, width, color, fillColor, offset, count, cap, simplify, clickable, zIndex, pattern)
+    pathState.addPath(id, pathData, width, color, fillColor, offset, count, cap, simplify, clickable, zIndex, pattern, relativeWidth)
     return pathData
 }
 
@@ -110,6 +117,7 @@ fun MapState.addPath(
  * When paths have the same zIndex, the more recently added path is drawn on top of the others.
  * @param clickable Controls whether the path is clickable.
  * @param pattern The dash pattern. By default, no dash effect is applied.
+ * @param relativeWidth The width relative to the full width of the map, scaling with the map.
  */
 fun MapState.updatePath(
     id: String,
@@ -124,9 +132,10 @@ fun MapState.updatePath(
     simplify: Float? = null,
     clickable: Boolean? = null,
     zIndex: Float? = null,
-    pattern: List<PatternItem>? = null
+    pattern: List<PatternItem>? = null,
+    relativeWidth: Double? = null
 ) {
-    pathState.updatePath(id, pathData, visible, width, color, fillColor, offset, count, cap, simplify, clickable, zIndex, pattern)
+    pathState.updatePath(id, pathData, visible, width, color, fillColor, offset, count, cap, simplify, clickable, zIndex, pattern, relativeWidth)
 }
 
 /**

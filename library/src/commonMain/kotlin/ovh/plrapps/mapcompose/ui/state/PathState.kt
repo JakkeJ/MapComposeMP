@@ -27,6 +27,7 @@ internal class PathState(
     val fullHeight: Int
 ) {
     val pathState = mutableStateMapOf<String, DrawablePathState>()
+    val circleState = mutableStateMapOf<String, CircleLayerState>()
 
     var pathClickCb: PathClickCb? = null
     var pathHitTraversalCb: PathHitTraversalCb? = null
@@ -50,10 +51,11 @@ internal class PathState(
         simplify: Float?,
         clickable: Boolean,
         zIndex: Float,
-        pattern: List<PatternItem>?
+        pattern: List<PatternItem>?,
+        relativeWidth: Double? = null
     ) {
         if (hasPath(id)) return
-        pathState[id] = DrawablePathState(id, path, width, color,fillColor, offset, count, cap, simplify, clickable, zIndex, pattern)
+        pathState[id] = DrawablePathState(id, path, width, color,fillColor, offset, count, cap, simplify, clickable, zIndex, pattern, relativeWidth)
     }
 
     fun removePath(id: String): Boolean {
@@ -84,7 +86,8 @@ internal class PathState(
         simplify: Float? = null,
         clickable: Boolean? = null,
         zIndex: Float? = null,
-        pattern: List<PatternItem>? = null
+        pattern: List<PatternItem>? = null,
+        relativeWidth: Double? = null
     ) {
         pathState[id]?.apply {
             val path = this
@@ -104,6 +107,7 @@ internal class PathState(
             clickable?.also { path.isClickable = it }
             zIndex?.also { path.zIndex = it }
             pattern?.also { path.pattern = it }
+            relativeWidth?.also { path.relativeWidth = it }
         }
     }
 
@@ -122,7 +126,7 @@ internal class PathState(
         val yPx = y * fullHeight
 
         val radius = with(density) { 12.dp.toPx() }
-        val threshold = radius / scale
+        val touchThreshold = radius / scale
 
         val traversalClickIds = mutableListOf<String>()
         var traversalClickPosition: Point? = null
@@ -140,9 +144,27 @@ internal class PathState(
             val (xMin, yMin) = topLeft
             val (xMax, yMax) = bottomRight
 
+            /* A path drawn at a width on the map is hit anywhere on its surface, not only near its
+             * centre line. */
+            val threshold = maxOf(touchThreshold, (pathState.relativeWidth ?: 0.0) * fullWidth / 2)
+
             /* Don't compute the nearest point for a point outside of the bounding box and with a
              * distance to the bounding box greater than the threshold */
             if (!isInsideBox(xPx, yPx, xMin, xMax, yMin, yMax) && getDistanceFromBox(xPx, yPx, xMin, xMax, yMin, yMax) > threshold) {
+                continue
+            }
+
+            /* A filled path is hit anywhere inside it, not only near its outline. */
+            if (pathState.fillColor != null && isInsideFilled(xPx, yPx, pathState.pathData)) {
+                if (pathHitTraversalCb == null) {
+                    when (hitType) {
+                        HitType.Click -> pathClickCb?.invoke(id, x, y)
+                        HitType.LongPress -> pathLongPressCb?.invoke(id, x, y)
+                    }
+                    return true
+                }
+                traversalClickIds.add(id)
+                if (traversalClickPosition == null) traversalClickPosition = Point(x, y)
                 continue
             }
 
@@ -221,6 +243,29 @@ internal class PathState(
     }
 }
 
+/**
+ * Whether a point lies inside a filled path, by the even-odd rule over all its rings, so a
+ * point in a hole is outside. Coordinates are at scale 1, like the path's points.
+ */
+private fun isInsideFilled(x: Double, y: Double, pathData: PathData): Boolean {
+    val data = pathData.data
+    val bounds = listOf(0) + pathData.ringStarts + data.size
+    var inside = false
+    for (r in 0 until bounds.size - 1) {
+        val start = bounds[r]
+        val end = bounds[r + 1]
+        if (end - start < 3) continue
+        var j = end - 1
+        for (i in start until end) {
+            val a = data[i]
+            val b = data[j]
+            if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside
+            j = i
+        }
+    }
+    return inside
+}
+
 internal class DrawablePathState(
     val id: String,
     pathData: PathData,
@@ -233,7 +278,8 @@ internal class DrawablePathState(
     simplify: Float?,
     clickable: Boolean,
     zIndex: Float,
-    pattern: List<PatternItem>?
+    pattern: List<PatternItem>?,
+    relativeWidth: Double? = null
 ) {
     /* Using a StateFlow mainly for its thread-safety (value is written off ui thread, and we do
      * not want/need to switch to the main thread while updating this value) */
@@ -247,6 +293,12 @@ internal class DrawablePathState(
     var isClickable: Boolean by mutableStateOf(clickable)
     var zIndex: Float by mutableFloatStateOf(zIndex)
     var pattern: List<PatternItem>? by mutableStateOf(pattern)
+
+    /**
+     * When set, the width of the path as a fraction of the map's full width, so that it scales with
+     * the map like the path's points do, instead of keeping [width] on screen.
+     */
+    var relativeWidth: Double? by mutableStateOf(relativeWidth)
 
     /**
      * The "count" is the number of values in [pathData] to process, after skipping "offset" of them.
