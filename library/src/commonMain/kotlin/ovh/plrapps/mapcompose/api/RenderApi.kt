@@ -4,6 +4,7 @@ package ovh.plrapps.mapcompose.api
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import ovh.plrapps.mapcompose.ui.state.MapFade
 import ovh.plrapps.mapcompose.ui.state.MapMask
 import kotlinx.coroutines.launch
 import ovh.plrapps.mapcompose.core.ColorFilterProvider
@@ -65,6 +66,28 @@ fun MapState.setMapBackground(color: Color) {
  */
 fun MapState.setMapMask(points: List<Pair<Double, Double>>?, color: Color) {
     mapMask = points?.takeIf { it.size >= 3 }?.let { MapMask(it, color) }
+}
+
+/**
+ * Fades the map into one colour outside an outline: nothing changes at the outline itself, and
+ * the colour grows stronger further out until it is at full strength, from where it goes on in
+ * every direction, past the map's own edges too. Markers stay on top.
+ *
+ * @param points the outline's corners in relative coordinates, each from 0 to 1; null for no fade
+ * @param relativeDistance how far outside the outline the colour is at full strength, as a share
+ * of the map's full width
+ * @param color the colour faded into; its alpha is how strong it gets
+ * @param zIndex where the fade is drawn among paths and circles; those with a higher z-index are not faded
+ * @param kept the ids of paths and circle layers below the fade that stay visible outside the outline
+ */
+fun MapState.setMapFade(
+    points: List<Pair<Double, Double>>?,
+    relativeDistance: Double = 0.0,
+    color: Color = Color.Black,
+    zIndex: Float = 0f,
+    kept: Set<String> = emptySet(),
+) {
+    mapFade = points?.takeIf { it.size >= 3 }?.let { MapFade(it, relativeDistance, color, zIndex, kept) }
 }
 
 /**

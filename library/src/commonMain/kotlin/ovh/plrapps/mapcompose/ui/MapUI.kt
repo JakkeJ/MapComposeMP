@@ -67,6 +67,7 @@ fun MapUI(
                 zoomPRState = zoomPRState,
                 pathState = pathState,
                 mask = state.mapMask,
+                fade = state.mapFade,
             )
 
             content()

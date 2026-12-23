@@ -94,6 +94,7 @@ class MapState(
     internal var longPressCb: LayoutTapCb? = null
     internal var mapBackground by mutableStateOf(Color.Transparent)
     internal var mapMask by mutableStateOf<MapMask?>(null)
+    internal var mapFade by mutableStateOf<MapFade?>(null)
     internal var isFilteringBitmap: () -> Boolean by mutableStateOf(
         { initialValues.isFilteringBitmap(this) }
     )

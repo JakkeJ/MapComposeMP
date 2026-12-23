@@ -12,8 +12,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PaintingStyle
 import androidx.compose.ui.graphics.Path
@@ -27,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -38,6 +42,7 @@ import ovh.plrapps.mapcompose.ui.paths.model.Cap
 import ovh.plrapps.mapcompose.ui.paths.model.PatternItem
 import ovh.plrapps.mapcompose.ui.state.CircleLayerState
 import ovh.plrapps.mapcompose.ui.state.DrawablePathState
+import ovh.plrapps.mapcompose.ui.state.MapFade
 import ovh.plrapps.mapcompose.ui.state.MapMask
 import ovh.plrapps.mapcompose.ui.state.PathState
 import ovh.plrapps.mapcompose.ui.state.ZoomPanRotateState
@@ -64,6 +69,8 @@ import kotlin.math.sin
  * @param zoomPRState the map's scale, scroll and rotation
  * @param pathState the paths and circle layers to draw
  * @param mask when set, covers everything outside its outline
+ * @param fade when set, fades everything below it into one colour outside its outline; nothing is
+ * drawn until its image is ready, so the map never shows without it first
  */
 @Composable
 internal fun PathComposer(
@@ -71,12 +78,11 @@ internal fun PathComposer(
     zoomPRState: ZoomPanRotateState,
     pathState: PathState,
     mask: MapMask? = null,
+    fade: MapFade? = null,
 ) {
     val layers by remember(pathState) {
         derivedStateOf {
-            (pathState.pathState.values + pathState.circleState.values).sortedBy {
-                if (it is DrawablePathState) it.zIndex else (it as CircleLayerState).zIndex
-            }
+            (pathState.pathState.values + pathState.circleState.values).sortedBy(::zIndexOf)
         }
     }
     val detail by remember(zoomPRState) { derivedStateOf { detailLevel(zoomPRState.scale) } }
@@ -107,10 +113,20 @@ internal fun PathComposer(
         }.collectLatest { request -> store.build(request) }
     }
 
+    LaunchedEffect(store, fade?.points, fade?.relativeDistance, fade?.color, zoomPRState.fullWidth, zoomPRState.fullHeight) {
+        store.fadeImage = fade?.let {
+            withContext(Dispatchers.Default) {
+                buildFadeImage(it.points, it.relativeDistance, it.color, zoomPRState.fullWidth.toFloat(), zoomPRState.fullHeight.toFloat())
+            }
+        }
+    }
+
     val density = LocalDensity.current
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val built = store.built
+        val fadeImage = store.fadeImage
+        if (fade != null && fadeImage == null) return@Canvas
         val scale = zoomPRState.scale
         val scrollX = zoomPRState.scrollX
         val scrollY = zoomPRState.scrollY
@@ -122,20 +138,38 @@ internal fun PathComposer(
             rotate(degrees = zoomPRState.rotation, pivot = Offset(pivotX.toFloat(), pivotY.toFloat()))
         }) {
             drawIntoCanvas { canvas ->
-                for (layer in layers) {
+                fun drawLayer(layer: Any) {
                     if (layer is DrawablePathState) {
-                        val path = built.paths[layer.id]?.takeIf { it.state === layer } ?: continue
-                        if (!layer.visible) continue
+                        val path = built.paths[layer.id]?.takeIf { it.state === layer } ?: return
+                        if (!layer.visible) return
                         drawPath(canvas, path, layer, built.origin, scale, scrollX, scrollY, view, zoomPRState.fullWidth, density)
                     } else if (layer is CircleLayerState) {
                         drawCircles(canvas, layer, scale, scrollX, scrollY, view)
                     }
+                }
+                if (fade == null || fadeImage == null) {
+                    layers.forEach(::drawLayer)
+                } else {
+                    val (below, above) = layers.partition { zIndexOf(it) < fade.zIndex }
+                    below.forEach(::drawLayer)
+                    drawFade(canvas, store, fadeImage, fade.color, scale, scrollX, scrollY, view)
+                    val kept = below.filter { idOf(it) in fade.kept }
+                    if (kept.isNotEmpty()) {
+                        outsideOf(canvas, fadeImage.outline, scale, scrollX, scrollY) { kept.forEach(::drawLayer) }
+                    }
+                    above.forEach(::drawLayer)
                 }
                 if (mask != null) drawMask(canvas, store, mask, zoomPRState, scale, scrollX, scrollY)
             }
         }
     }
 }
+
+/** Where a path or a layer of circles is drawn among the others. */
+private fun zIndexOf(layer: Any): Float = if (layer is DrawablePathState) layer.zIndex else (layer as CircleLayerState).zIndex
+
+/** The id of a path or a layer of circles. */
+private fun idOf(layer: Any): String = if (layer is DrawablePathState) layer.id else (layer as CircleLayerState).id
 
 /**
  * The power of two at or above [scale], as an exponent: paths are simplified for this zoom, so
@@ -179,6 +213,12 @@ private class PathStore {
     var maskKey: Any? = null
     var maskPath: Path? = null
     val maskPaint = Paint().apply { style = PaintingStyle.Fill }
+    var fadeImage by mutableStateOf<FadeImage?>(null)
+    val fadePaint = Paint().apply {
+        style = PaintingStyle.Fill
+        filterQuality = FilterQuality.Low
+    }
+    val fadeLayerPaint = Paint()
 
     /**
      * Builds the paths in [request] off the main thread, keeping every path whose points,
@@ -396,6 +436,76 @@ private fun drawMask(
     canvas.scale(scale.toFloat(), scale.toFloat())
     store.maskPaint.color = mask.color
     canvas.drawPath(path, store.maskPaint)
+    canvas.restore()
+}
+
+/**
+ * Draws a fade: its image around the outline and the solid colour beyond. The two overlap, so a
+ * fade that never gets solid is put together on a layer of its own and laid over the map once.
+ *
+ * @param canvas the canvas, already rotated
+ * @param store where the fade's paints are kept between frames
+ * @param fade the fade's image and shapes
+ * @param color the colour, whose alpha is how strong the fade gets
+ * @param scale the map's scale
+ * @param scrollX the map's horizontal scroll in pixels
+ * @param scrollY the map's vertical scroll in pixels
+ * @param view the part of the map in view, from [visibleBox]
+ */
+private fun drawFade(
+    canvas: Canvas,
+    store: PathStore,
+    fade: FadeImage,
+    color: Color,
+    scale: Double,
+    scrollX: Double,
+    scrollY: Double,
+    view: DoubleArray,
+) {
+    val seeThrough = color.alpha < 1f
+    canvas.save()
+    canvas.translate((-scrollX).toFloat(), (-scrollY).toFloat())
+    canvas.scale(scale.toFloat(), scale.toFloat())
+    if (seeThrough) {
+        store.fadeLayerPaint.alpha = color.alpha
+        canvas.saveLayer(Rect(view[0].toFloat(), view[1].toFloat(), view[2].toFloat(), view[3].toFloat()), store.fadeLayerPaint)
+    }
+    store.fadePaint.color = color.copy(alpha = 1f)
+    canvas.drawPath(fade.around, store.fadePaint)
+    canvas.save()
+    canvas.translate(fade.bounds.left, fade.bounds.top)
+    canvas.scale(fade.bounds.width / fade.image.width, fade.bounds.height / fade.image.height)
+    canvas.drawImageRect(
+        image = fade.image,
+        srcOffset = IntOffset.Zero,
+        srcSize = IntSize(fade.image.width, fade.image.height),
+        dstOffset = IntOffset.Zero,
+        dstSize = IntSize(fade.image.width, fade.image.height),
+        paint = store.fadePaint,
+    )
+    canvas.restore()
+    if (seeThrough) canvas.restore()
+    canvas.restore()
+}
+
+/**
+ * Draws something only where it lies outside an outline.
+ *
+ * @param canvas the canvas, already rotated
+ * @param outline the outline in map pixels
+ * @param scale the map's scale
+ * @param scrollX the map's horizontal scroll in pixels
+ * @param scrollY the map's vertical scroll in pixels
+ * @param draw draws on the canvas as it was given
+ */
+private fun outsideOf(canvas: Canvas, outline: Path, scale: Double, scrollX: Double, scrollY: Double, draw: () -> Unit) {
+    canvas.save()
+    canvas.translate((-scrollX).toFloat(), (-scrollY).toFloat())
+    canvas.scale(scale.toFloat(), scale.toFloat())
+    canvas.clipPath(outline, ClipOp.Difference)
+    canvas.scale((1 / scale).toFloat(), (1 / scale).toFloat())
+    canvas.translate(scrollX.toFloat(), scrollY.toFloat())
+    draw()
     canvas.restore()
 }
 
